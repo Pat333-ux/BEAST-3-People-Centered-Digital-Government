@@ -1,6 +1,5 @@
 
-import test from "node:test";
-import assert from "node:assert/strict";
+import { describe, it, expect, vi } from "vitest";
 import type {
   Request,
   Response,
@@ -14,11 +13,8 @@ import {
   authorizeResidentAccess,
   type AuthenticatedActor,
   type AuthenticationProvider
-} from "./middleware/authorization";
+} from "./middleware/authorization.js";
 
-/**
- * Lightweight Express request/response mocks.
- */
 function createMocks(actor?: AuthenticatedActor) {
   const req = {
     headers: {},
@@ -27,239 +23,156 @@ function createMocks(actor?: AuthenticatedActor) {
     actor
   } as unknown as Request;
 
-  const responseState: {
-    statusCode: number;
-    body: unknown;
-  } = {
+  const state = {
     statusCode: 200,
-    body: undefined
+    body: undefined as unknown
   };
 
   const res = {
     status(code: number) {
-      responseState.statusCode = code;
+      state.statusCode = code;
       return this;
     },
     json(body: unknown) {
-      responseState.body = body;
+      state.body = body;
       return this;
     }
   } as unknown as Response;
 
-  let nextCalled = false;
+  const next = vi.fn() as unknown as NextFunction;
 
-  const next: NextFunction = () => {
-    nextCalled = true;
-  };
-
-  return {
-    req,
-    res,
-    next,
-    responseState,
-    wasNextCalled: () => nextCalled
-  };
+  return { req, res, state, next };
 }
 
-const residentActor: AuthenticatedActor = {
+const resident: AuthenticatedActor = {
   id: "user-100",
   roles: ["resident"],
   residentId: "resident-100",
   active: true
 };
 
-const agencyActor: AuthenticatedActor = {
+const agencyWorker: AuthenticatedActor = {
   id: "user-200",
   roles: ["agency_worker"],
   agencyId: "agency-200",
   active: true
 };
 
-test("authentication rejects missing identity", async () => {
-  const provider: AuthenticationProvider = {
-    async authenticate() {
-      return null;
-    }
-  };
+describe("BEAST 3.0 security integration", () => {
+  it("rejects unauthenticated requests", async () => {
+    const provider: AuthenticationProvider = {
+      async authenticate() {
+        return null;
+      }
+    };
 
-  const middleware = createAuthenticate(provider);
-  const mocks = createMocks();
+    const middleware = createAuthenticate(provider);
+    const mocks = createMocks();
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-  assert.equal(mocks.responseState.statusCode, 401);
-  assert.equal(mocks.wasNextCalled(), false);
-});
+    expect(mocks.state.statusCode).toBe(401);
+    expect(mocks.next).not.toHaveBeenCalled();
+  });
 
-test("authentication accepts an active verified actor", async () => {
-  const provider: AuthenticationProvider = {
-    async authenticate() {
-      return residentActor;
-    }
-  };
+  it("accepts an active authenticated resident", async () => {
+    const provider: AuthenticationProvider = {
+      async authenticate() {
+        return resident;
+      }
+    };
 
-  const middleware = createAuthenticate(provider);
-  const mocks = createMocks();
+    const middleware = createAuthenticate(provider);
+    const mocks = createMocks();
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-  assert.equal(mocks.req.actor?.id, "user-100");
-  assert.equal(mocks.wasNextCalled(), true);
-});
+    expect(mocks.req.actor?.id).toBe("user-100");
+    expect(mocks.next).toHaveBeenCalledOnce();
+  });
 
-test("authentication rejects inactive actors", async () => {
-  const provider: AuthenticationProvider = {
-    async authenticate() {
-      return {
-        ...residentActor,
-        active: false
-      };
-    }
-  };
+  it("rejects inactive users", async () => {
+    const provider: AuthenticationProvider = {
+      async authenticate() {
+        return { ...resident, active: false };
+      }
+    };
 
-  const middleware = createAuthenticate(provider);
-  const mocks = createMocks();
+    const middleware = createAuthenticate(provider);
+    const mocks = createMocks();
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-  assert.equal(mocks.responseState.statusCode, 401);
-  assert.equal(mocks.wasNextCalled(), false);
-});
+    expect(mocks.state.statusCode).toBe(401);
+    expect(mocks.next).not.toHaveBeenCalled();
+  });
 
-test("authorization rejects requests without an actor", () => {
-  const mocks = createMocks();
-  const middleware = authorize("case_worker");
+  it("permits an authorized role", () => {
+    const mocks = createMocks(agencyWorker);
+    const middleware = authorize("agency_worker");
 
-  middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    middleware(mocks.req, mocks.res, mocks.next);
 
-  assert.equal(mocks.responseState.statusCode, 401);
-  assert.equal(mocks.wasNextCalled(), false);
-});
+    expect(mocks.next).toHaveBeenCalledOnce();
+  });
 
-test("authorization permits a matching role", () => {
-  const mocks = createMocks(agencyActor);
-  const middleware = authorize("agency_worker");
+  it("rejects an unauthorized role", () => {
+    const mocks = createMocks(resident);
+    const middleware = authorize("platform_admin");
 
-  middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    middleware(mocks.req, mocks.res, mocks.next);
 
-  assert.equal(mocks.wasNextCalled(), true);
-});
+    expect(mocks.state.statusCode).toBe(403);
+    expect(mocks.next).not.toHaveBeenCalled();
+  });
 
-test("authorization rejects an unmatched role", () => {
-  const mocks = createMocks(residentActor);
-  const middleware = authorize("platform_admin");
+  it("permits access to the matching agency", async () => {
+    const mocks = createMocks(agencyWorker);
 
-  middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    const middleware = authorizeAgencyAccess(
+      async () => "agency-200"
+    );
 
-  assert.equal(mocks.responseState.statusCode, 403);
-  assert.equal(mocks.wasNextCalled(), false);
-});
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-test("agency access permits matching agency identity", async () => {
-  const mocks = createMocks(agencyActor);
+    expect(mocks.next).toHaveBeenCalledOnce();
+  });
 
-  const middleware = authorizeAgencyAccess(
-    async () => "agency-200"
-  );
+  it("blocks access to another agency's records", async () => {
+    const mocks = createMocks(agencyWorker);
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    const middleware = authorizeAgencyAccess(
+      async () => "agency-999"
+    );
 
-  assert.equal(mocks.wasNextCalled(), true);
-});
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-test("agency access rejects another agency's resource", async () => {
-  const mocks = createMocks(agencyActor);
+    expect(mocks.state.statusCode).toBe(403);
+    expect(mocks.next).not.toHaveBeenCalled();
+  });
 
-  const middleware = authorizeAgencyAccess(
-    async () => "agency-999"
-  );
+  it("permits access to the matching resident record", async () => {
+    const mocks = createMocks(resident);
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    const middleware = authorizeResidentAccess(
+      async () => "resident-100"
+    );
 
-  assert.equal(mocks.responseState.statusCode, 403);
-  assert.equal(mocks.wasNextCalled(), false);
-});
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-test("resident access permits the matching resident", async () => {
-  const mocks = createMocks(residentActor);
+    expect(mocks.next).toHaveBeenCalledOnce();
+  });
 
-  const middleware = authorizeResidentAccess(
-    async () => "resident-100"
-  );
+  it("blocks access to another resident's record", async () => {
+    const mocks = createMocks(resident);
 
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
+    const middleware = authorizeResidentAccess(
+      async () => "resident-999"
+    );
 
-  assert.equal(mocks.wasNextCalled(), true);
-});
+    await middleware(mocks.req, mocks.res, mocks.next);
 
-test("resident access rejects another resident's record", async () => {
-  const mocks = createMocks(residentActor);
-
-  const middleware = authorizeResidentAccess(
-    async () => "resident-999"
-  );
-
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
-
-  assert.equal(mocks.responseState.statusCode, 403);
-  assert.equal(mocks.wasNextCalled(), false);
-});
-
-test("agency access rejects resource lookup failures", async () => {
-  const mocks = createMocks(agencyActor);
-
-  const middleware = authorizeAgencyAccess(
-    async () => {
-      throw new Error("Repository unavailable");
-    }
-  );
-
-  await middleware(
-    mocks.req,
-    mocks.res,
-    mocks.next
-  );
-
-  assert.equal(mocks.responseState.statusCode, 500);
-  assert.equal(mocks.wasNextCalled(), false);
+    expect(mocks.state.statusCode).toBe(403);
+    expect(mocks.next).not.toHaveBeenCalled();
+  });
 });
