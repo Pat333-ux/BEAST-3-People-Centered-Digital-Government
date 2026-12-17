@@ -6,7 +6,11 @@ import type {
 } from "express";
 
 import {
-  ResidentProtectionService
+  ResidentProtectionService,
+  type ProtectionActor,
+  type ComplaintCategory,
+  type ComplaintStatus,
+  type AppealStatus
 } from "../services/residentProtectionService";
 
 interface AuthenticatedRequest extends Request {
@@ -15,13 +19,11 @@ interface AuthenticatedRequest extends Request {
     permissions: string[];
     residentId?: string;
     agencyId?: string;
+    role?: string;
+    department?: string;
+    active?: boolean;
   };
 }
-
-type AuthenticatedActor = {
-  actorId: string;
-  permissions: string[];
-};
 
 function getRequiredString(
   value: unknown,
@@ -32,6 +34,17 @@ function getRequiredString(
   }
 
   return value.trim();
+}
+
+function getOptionalString(
+  value: unknown,
+  fieldName: string
+): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return getRequiredString(value, fieldName);
 }
 
 export class ResidentProtectionController {
@@ -50,38 +63,37 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const subject = getRequiredString(
-        req.body?.subject,
-        "Subject"
-      );
-
-      const description = getRequiredString(
-        req.body?.description,
-        "Description"
-      );
-
-      const category = getRequiredString(
-        req.body?.category,
-        "Category"
-      );
-
-      const relatedRecordId =
-        req.body?.relatedRecordId === undefined
-          ? undefined
-          : getRequiredString(
-              req.body.relatedRecordId,
-              "Related record ID"
-            );
-
       const complaint = await this.service.submitComplaint(
-        actor,
         {
-          residentId: this.getResidentId(req),
-          subject,
-          description,
-          category,
-          relatedRecordId
-        }
+          resident: {
+            residentId: this.getResidentId(req)
+          },
+          category: getRequiredString(
+            req.body?.category,
+            "Complaint category"
+          ) as ComplaintCategory,
+          subject: getRequiredString(
+            req.body?.subject,
+            "Subject"
+          ),
+          description: getRequiredString(
+            req.body?.description,
+            "Description"
+          ),
+          agency: getOptionalString(
+            req.body?.agency,
+            "Agency"
+          ),
+          relatedCaseId: getOptionalString(
+            req.body?.relatedCaseId,
+            "Related case ID"
+          ),
+          requestedResolution: getOptionalString(
+            req.body?.requestedResolution,
+            "Requested resolution"
+          )
+        },
+        actor
       );
 
       res.status(201).json({
@@ -96,7 +108,6 @@ export class ResidentProtectionController {
 
   /**
    * Retrieve a complaint.
-   * Service-level authorization must verify record access.
    */
   getComplaint = async (
     req: AuthenticatedRequest,
@@ -106,14 +117,12 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const complaintId = getRequiredString(
-        req.params.complaintId,
-        "Complaint ID"
-      );
-
       const complaint = await this.service.getComplaint(
-        actor,
-        complaintId
+        getRequiredString(
+          req.params.complaintId,
+          "Complaint ID"
+        ),
+        actor
       );
 
       res.status(200).json({
@@ -126,8 +135,33 @@ export class ResidentProtectionController {
   };
 
   /**
+   * Retrieve complaints belonging to the authenticated resident.
+   */
+  getResidentComplaints = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const actor = this.getActor(req);
+
+      const complaints =
+        await this.service.getResidentComplaints(
+          this.getResidentId(req),
+          actor
+        );
+
+      res.status(200).json({
+        success: true,
+        data: complaints
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
    * Update complaint status.
-   * Intended for authorized protection staff.
    */
   updateComplaintStatus = async (
     req: AuthenticatedRequest,
@@ -137,34 +171,25 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const complaintId = getRequiredString(
-        req.params.complaintId,
-        "Complaint ID"
+      const complaint = await this.service.updateComplaintStatus(
+        getRequiredString(
+          req.params.complaintId,
+          "Complaint ID"
+        ),
+        getRequiredString(
+          req.body?.status,
+          "Complaint status"
+        ) as ComplaintStatus,
+        actor,
+        getOptionalString(
+          req.body?.publicMessage,
+          "Public message"
+        )
       );
-
-      const status = getRequiredString(
-        req.body?.status,
-        "Complaint status"
-      );
-
-      const explanation = getRequiredString(
-        req.body?.explanation,
-        "Status explanation"
-      );
-
-      const complaint =
-        await this.service.updateComplaintStatus(
-          actor,
-          complaintId,
-          status as Parameters<
-            ResidentProtectionService["updateComplaintStatus"]
-          >[2],
-          explanation
-        );
 
       res.status(200).json({
         success: true,
-        message: "Complaint status updated.",
+        message: "Complaint status updated successfully.",
         data: complaint
       });
     } catch (error) {
@@ -173,7 +198,44 @@ export class ResidentProtectionController {
   };
 
   /**
-   * Submit an appeal concerning a complaint.
+   * Assign a complaint to a department and officer.
+   */
+  assignComplaint = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const actor = this.getActor(req);
+
+      const complaint = await this.service.assignComplaint(
+        getRequiredString(
+          req.params.complaintId,
+          "Complaint ID"
+        ),
+        getRequiredString(
+          req.body?.department,
+          "Department"
+        ),
+        getRequiredString(
+          req.body?.officerId,
+          "Officer ID"
+        ),
+        actor
+      );
+
+      res.status(200).json({
+        success: true,
+        message: "Complaint assignment completed successfully.",
+        data: complaint
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * Submit an appeal concerning a decision or complaint.
    */
   submitAppeal = async (
     req: AuthenticatedRequest,
@@ -183,20 +245,27 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const complaintId = getRequiredString(
-        req.params.complaintId,
-        "Complaint ID"
-      );
-
-      const reason = getRequiredString(
-        req.body?.reason,
-        "Appeal reason"
-      );
-
       const appeal = await this.service.submitAppeal(
-        actor,
-        complaintId,
-        reason
+        {
+          residentId: this.getResidentId(req),
+          complaintId: getOptionalString(
+            req.body?.complaintId ?? req.params.complaintId,
+            "Complaint ID"
+          ),
+          originalDecisionId: getOptionalString(
+            req.body?.originalDecisionId,
+            "Original decision ID"
+          ),
+          grounds: getRequiredString(
+            req.body?.grounds ?? req.body?.reason,
+            "Appeal grounds"
+          ),
+          requestedRelief: getOptionalString(
+            req.body?.requestedRelief,
+            "Requested relief"
+          )
+        },
+        actor
       );
 
       res.status(201).json({
@@ -210,8 +279,35 @@ export class ResidentProtectionController {
   };
 
   /**
-   * Update appeal status.
-   * Intended for authorized appeal reviewers.
+   * Retrieve an appeal.
+   */
+  getAppeal = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const actor = this.getActor(req);
+
+      const appeal = await this.service.getAppeal(
+        getRequiredString(
+          req.params.appealId,
+          "Appeal ID"
+        ),
+        actor
+      );
+
+      res.status(200).json({
+        success: true,
+        data: appeal
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /**
+   * Update appeal status and reviewer decision.
    */
   updateAppealStatus = async (
     req: AuthenticatedRequest,
@@ -221,33 +317,25 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const appealId = getRequiredString(
-        req.params.appealId,
-        "Appeal ID"
-      );
-
-      const status = getRequiredString(
-        req.body?.status,
-        "Appeal status"
-      );
-
-      const explanation = getRequiredString(
-        req.body?.explanation,
-        "Status explanation"
-      );
-
       const appeal = await this.service.updateAppealStatus(
-        actor,
-        appealId,
-        status as Parameters<
-          ResidentProtectionService["updateAppealStatus"]
-        >[2],
-        explanation
+        getRequiredString(
+          req.params.appealId,
+          "Appeal ID"
+        ),
+        getRequiredString(
+          req.body?.status,
+          "Appeal status"
+        ) as AppealStatus,
+        getRequiredString(
+          req.body?.reviewerDecision ?? req.body?.explanation,
+          "Reviewer decision"
+        ),
+        actor
       );
 
       res.status(200).json({
         success: true,
-        message: "Appeal status updated.",
+        message: "Appeal status updated successfully.",
         data: appeal
       });
     } catch (error) {
@@ -260,19 +348,27 @@ export class ResidentProtectionController {
    */
   private getActor(
     req: AuthenticatedRequest
-  ): AuthenticatedActor {
+  ): ProtectionActor {
+    const user = req.user;
+
     if (
-      !req.user?.actorId ||
-      !Array.isArray(req.user.permissions)
+      !user?.actorId ||
+      !Array.isArray(user.permissions) ||
+      !user.role ||
+      !user.department ||
+      user.active !== true
     ) {
       throw new Error(
-        "Authenticated user context is required."
+        "An active authenticated user context is required."
       );
     }
 
     return {
-      actorId: req.user.actorId,
-      permissions: req.user.permissions
+      actorId: user.actorId,
+      permissions: user.permissions,
+      role: user.role,
+      department: user.department,
+      active: user.active
     };
   }
 
@@ -282,9 +378,19 @@ export class ResidentProtectionController {
   private getResidentId(
     req: AuthenticatedRequest
   ): string {
+    const user = req.user;
+
+    if (!user) {
+      throw new Error(
+        "Authenticated user context is required."
+      );
+    }
+
     return getRequiredString(
-      req.user?.residentId,
+      user.residentId ?? user.actorId,
       "Authenticated resident identity"
     );
   }
 }
+
+export default ResidentProtectionController;
