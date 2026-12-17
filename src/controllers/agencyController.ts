@@ -22,9 +22,6 @@ export class AgencyController {
     private readonly service: AgencyCoordinationService
   ) {}
 
-  /**
-   * Register an agency in the coordination network.
-   */
   registerAgency = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -44,32 +41,30 @@ export class AgencyController {
       } = req.body ?? {};
 
       if (
-        typeof agencyName !== "string" ||
-        typeof agencyType !== "string" ||
-        typeof jurisdiction !== "string" ||
-        typeof contactName !== "string" ||
-        typeof contactEmail !== "string" ||
-        !Array.isArray(services)
+        !this.nonEmpty(agencyName) ||
+        !this.nonEmpty(agencyType) ||
+        !this.nonEmpty(jurisdiction) ||
+        !this.nonEmpty(contactName) ||
+        !this.validEmail(contactEmail) ||
+        !Array.isArray(services) ||
+        !services.every(this.nonEmpty)
       ) {
         res.status(400).json({
           success: false,
-          error: "Required agency registration information is missing."
+          error: "Valid agency registration information is required."
         });
         return;
       }
 
-      const agency = await this.service.registerAgency(
-        actor,
-        {
-          agencyName,
-          agencyType,
-          jurisdiction,
-          contactName,
-          contactEmail,
-          contactPhone,
-          services
-        }
-      );
+      const agency = await this.service.registerAgency(actor, {
+        agencyName,
+        agencyType,
+        jurisdiction,
+        contactName,
+        contactEmail,
+        contactPhone,
+        services
+      });
 
       res.status(201).json({
         success: true,
@@ -80,9 +75,6 @@ export class AgencyController {
     }
   };
 
-  /**
-   * Retrieve an agency record.
-   */
   getAgency = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -92,7 +84,7 @@ export class AgencyController {
       const actor = this.getActor(req);
       const agencyId = req.params.agencyId;
 
-      if (!agencyId) {
+      if (!this.nonEmpty(agencyId)) {
         res.status(400).json({
           success: false,
           error: "Agency ID is required."
@@ -100,10 +92,7 @@ export class AgencyController {
         return;
       }
 
-      const agency = await this.service.getAgency(
-        actor,
-        agencyId
-      );
+      const agency = await this.service.getAgency(actor, agencyId);
 
       res.status(200).json({
         success: true,
@@ -114,9 +103,6 @@ export class AgencyController {
     }
   };
 
-  /**
-   * Verify or suspend an agency.
-   */
   updateAgencyStatus = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -127,14 +113,24 @@ export class AgencyController {
       const agencyId = req.params.agencyId;
       const { status, explanation } = req.body ?? {};
 
+      const allowedStatuses = [
+        "pending",
+        "verified",
+        "suspended",
+        "rejected"
+      ] as const;
+
       if (
-        !agencyId ||
+        !this.nonEmpty(agencyId) ||
         typeof status !== "string" ||
-        typeof explanation !== "string"
+        !allowedStatuses.includes(
+          status as typeof allowedStatuses[number]
+        ) ||
+        !this.nonEmpty(explanation)
       ) {
         res.status(400).json({
           success: false,
-          error: "Agency ID, status, and explanation are required."
+          error: "Valid agency status and explanation are required."
         });
         return;
       }
@@ -157,9 +153,6 @@ export class AgencyController {
     }
   };
 
-  /**
-   * Create a resident service referral.
-   */
   createReferral = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -177,28 +170,26 @@ export class AgencyController {
       } = req.body ?? {};
 
       if (
-        typeof residentId !== "string" ||
-        typeof receivingAgencyId !== "string" ||
-        typeof serviceType !== "string" ||
-        typeof consentReference !== "string"
+        !this.nonEmpty(residentId) ||
+        !this.nonEmpty(receivingAgencyId) ||
+        !this.nonEmpty(serviceType) ||
+        !this.nonEmpty(consentReference) ||
+        (notes !== undefined && typeof notes !== "string")
       ) {
         res.status(400).json({
           success: false,
-          error: "Required referral information is missing."
+          error: "Valid referral information is required."
         });
         return;
       }
 
-      const referral = await this.service.createReferral(
-        actor,
-        {
-          residentId,
-          receivingAgencyId,
-          serviceType,
-          consentReference,
-          notes
-        }
-      );
+      const referral = await this.service.createReferral(actor, {
+        residentId,
+        receivingAgencyId,
+        serviceType,
+        consentReference,
+        notes
+      });
 
       res.status(201).json({
         success: true,
@@ -209,9 +200,6 @@ export class AgencyController {
     }
   };
 
-  /**
-   * Accept or decline a referral.
-   */
   respondToReferral = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -223,9 +211,9 @@ export class AgencyController {
       const { response, explanation } = req.body ?? {};
 
       if (
-        !referralId ||
+        !this.nonEmpty(referralId) ||
         (response !== "accepted" && response !== "declined") ||
-        typeof explanation !== "string"
+        !this.nonEmpty(explanation)
       ) {
         res.status(400).json({
           success: false,
@@ -250,9 +238,6 @@ export class AgencyController {
     }
   };
 
-  /**
-   * Record service delivery progress.
-   */
   updateServiceDelivery = async (
     req: AuthenticatedRequest,
     res: Response,
@@ -270,13 +255,17 @@ export class AgencyController {
       } = req.body ?? {};
 
       if (
-        !referralId ||
-        typeof status !== "string" ||
-        typeof explanation !== "string"
+        !this.nonEmpty(referralId) ||
+        !this.nonEmpty(status) ||
+        !this.nonEmpty(explanation) ||
+        (serviceDate !== undefined &&
+          (typeof serviceDate !== "string" ||
+           Number.isNaN(Date.parse(serviceDate)))) ||
+        (outcome !== undefined && typeof outcome !== "string")
       ) {
         res.status(400).json({
           success: false,
-          error: "Referral ID, status, and explanation are required."
+          error: "Valid service delivery information is required."
         });
         return;
       }
@@ -301,13 +290,24 @@ export class AgencyController {
     }
   };
 
+  private nonEmpty(value: unknown): value is string {
+    return typeof value === "string" && value.trim().length > 0;
+  }
+
+  private validEmail(value: unknown): value is string {
+    return (
+      typeof value === "string" &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)
+    );
+  }
+
   private getActor(req: AuthenticatedRequest): {
     actorId: string;
     permissions: string[];
   } {
     if (
-      !req.user?.actorId ||
-      !Array.isArray(req.user.permissions)
+      !this.nonEmpty(req.user?.actorId) ||
+      !Array.isArray(req.user?.permissions)
     ) {
       throw new Error("Authenticated user context is required.");
     }
