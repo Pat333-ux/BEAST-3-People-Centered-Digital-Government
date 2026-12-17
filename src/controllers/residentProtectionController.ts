@@ -18,6 +18,22 @@ interface AuthenticatedRequest extends Request {
   };
 }
 
+type AuthenticatedActor = {
+  actorId: string;
+  permissions: string[];
+};
+
+function getRequiredString(
+  value: unknown,
+  fieldName: string
+): string {
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`${fieldName} is required.`);
+  }
+
+  return value.trim();
+}
+
 export class ResidentProtectionController {
   constructor(
     private readonly service: ResidentProtectionService
@@ -34,24 +50,28 @@ export class ResidentProtectionController {
     try {
       const actor = this.getActor(req);
 
-      const {
-        subject,
-        description,
-        category,
-        relatedRecordId
-      } = req.body ?? {};
+      const subject = getRequiredString(
+        req.body?.subject,
+        "Subject"
+      );
 
-      if (
-        typeof subject !== "string" ||
-        typeof description !== "string" ||
-        typeof category !== "string"
-      ) {
-        res.status(400).json({
-          success: false,
-          error: "Subject, description, and category are required."
-        });
-        return;
-      }
+      const description = getRequiredString(
+        req.body?.description,
+        "Description"
+      );
+
+      const category = getRequiredString(
+        req.body?.category,
+        "Category"
+      );
+
+      const relatedRecordId =
+        req.body?.relatedRecordId === undefined
+          ? undefined
+          : getRequiredString(
+              req.body.relatedRecordId,
+              "Related record ID"
+            );
 
       const complaint = await this.service.submitComplaint(
         actor,
@@ -66,6 +86,7 @@ export class ResidentProtectionController {
 
       res.status(201).json({
         success: true,
+        message: "Resident complaint submitted successfully.",
         data: complaint
       });
     } catch (error) {
@@ -75,8 +96,7 @@ export class ResidentProtectionController {
 
   /**
    * Retrieve a complaint.
-   * Service-level access checks must verify that the
-   * authenticated actor is permitted to view the record.
+   * Service-level authorization must verify record access.
    */
   getComplaint = async (
     req: AuthenticatedRequest,
@@ -85,15 +105,11 @@ export class ResidentProtectionController {
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const complaintId = req.params.complaintId;
 
-      if (!complaintId) {
-        res.status(400).json({
-          success: false,
-          error: "Complaint ID is required."
-        });
-        return;
-      }
+      const complaintId = getRequiredString(
+        req.params.complaintId,
+        "Complaint ID"
+      );
 
       const complaint = await this.service.getComplaint(
         actor,
@@ -111,7 +127,7 @@ export class ResidentProtectionController {
 
   /**
    * Update complaint status.
-   * This endpoint is intended for authorized staff.
+   * Intended for authorized protection staff.
    */
   updateComplaintStatus = async (
     req: AuthenticatedRequest,
@@ -120,21 +136,21 @@ export class ResidentProtectionController {
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const complaintId = req.params.complaintId;
 
-      const { status, explanation } = req.body ?? {};
+      const complaintId = getRequiredString(
+        req.params.complaintId,
+        "Complaint ID"
+      );
 
-      if (
-        typeof complaintId !== "string" ||
-        typeof status !== "string" ||
-        typeof explanation !== "string"
-      ) {
-        res.status(400).json({
-          success: false,
-          error: "Complaint ID, status, and explanation are required."
-        });
-        return;
-      }
+      const status = getRequiredString(
+        req.body?.status,
+        "Complaint status"
+      );
+
+      const explanation = getRequiredString(
+        req.body?.explanation,
+        "Status explanation"
+      );
 
       const complaint =
         await this.service.updateComplaintStatus(
@@ -148,6 +164,7 @@ export class ResidentProtectionController {
 
       res.status(200).json({
         success: true,
+        message: "Complaint status updated.",
         data: complaint
       });
     } catch (error) {
@@ -165,20 +182,16 @@ export class ResidentProtectionController {
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const complaintId = req.params.complaintId;
-      const { reason } = req.body ?? {};
 
-      if (
-        !complaintId ||
-        typeof reason !== "string" ||
-        !reason.trim()
-      ) {
-        res.status(400).json({
-          success: false,
-          error: "Complaint ID and appeal reason are required."
-        });
-        return;
-      }
+      const complaintId = getRequiredString(
+        req.params.complaintId,
+        "Complaint ID"
+      );
+
+      const reason = getRequiredString(
+        req.body?.reason,
+        "Appeal reason"
+      );
 
       const appeal = await this.service.submitAppeal(
         actor,
@@ -188,6 +201,7 @@ export class ResidentProtectionController {
 
       res.status(201).json({
         success: true,
+        message: "Appeal submitted successfully.",
         data: appeal
       });
     } catch (error) {
@@ -197,7 +211,7 @@ export class ResidentProtectionController {
 
   /**
    * Update appeal status.
-   * Only authorized appeal reviewers should reach this method.
+   * Intended for authorized appeal reviewers.
    */
   updateAppealStatus = async (
     req: AuthenticatedRequest,
@@ -206,21 +220,21 @@ export class ResidentProtectionController {
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const appealId = req.params.appealId;
 
-      const { status, explanation } = req.body ?? {};
+      const appealId = getRequiredString(
+        req.params.appealId,
+        "Appeal ID"
+      );
 
-      if (
-        !appealId ||
-        typeof status !== "string" ||
-        typeof explanation !== "string"
-      ) {
-        res.status(400).json({
-          success: false,
-          error: "Appeal ID, status, and explanation are required."
-        });
-        return;
-      }
+      const status = getRequiredString(
+        req.body?.status,
+        "Appeal status"
+      );
+
+      const explanation = getRequiredString(
+        req.body?.explanation,
+        "Status explanation"
+      );
 
       const appeal = await this.service.updateAppealStatus(
         actor,
@@ -233,6 +247,7 @@ export class ResidentProtectionController {
 
       res.status(200).json({
         success: true,
+        message: "Appeal status updated.",
         data: appeal
       });
     } catch (error) {
@@ -240,15 +255,19 @@ export class ResidentProtectionController {
     }
   };
 
-  private getActor(req: AuthenticatedRequest): {
-    actorId: string;
-    permissions: string[];
-  } {
+  /**
+   * Resolve authenticated actor context.
+   */
+  private getActor(
+    req: AuthenticatedRequest
+  ): AuthenticatedActor {
     if (
       !req.user?.actorId ||
       !Array.isArray(req.user.permissions)
     ) {
-      throw new Error("Authenticated user context is required.");
+      throw new Error(
+        "Authenticated user context is required."
+      );
     }
 
     return {
@@ -257,15 +276,15 @@ export class ResidentProtectionController {
     };
   }
 
+  /**
+   * Resolve the resident identity associated with the request.
+   */
   private getResidentId(
     req: AuthenticatedRequest
   ): string {
-    if (!req.user?.residentId) {
-      throw new Error(
-        "Authenticated resident identity is required."
-      );
-    }
-
-    return req.user.residentId;
+    return getRequiredString(
+      req.user?.residentId,
+      "Authenticated resident identity"
+    );
   }
 }
