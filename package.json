@@ -1,0 +1,47 @@
+
+{
+  "name": "beast-3-people-centered-digital-government",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A unified digital government architecture for transparent administration, resident rights, institutional accountability, and human wellbeing.",
+  "license": "UNLICENSED",
+  "author": "New World Order Health and WellBeing Ministries DAO, LLC",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "audit": "npm audit",
+    "check": "npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "cors": "^2.8.5",
+    "zod": "^4.1.0",
+    "dotenv": "^16.6.0",
+    "pino": "^9.9.0",
+    "pino-http": "^10.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "@types/express": "^5.0.3",
+    "@types/cors": "^2.8.19",
+    "typescript": "^5.9.2",
+    "tsx": "^4.20.5",
+    "vitest": "^3.2.4",
+    "@vitest/coverage-v8": "^3.2.4",
+    "eslint": "^9.34.0",
+    "prettier": "^3.6.2"
+  }
+}
