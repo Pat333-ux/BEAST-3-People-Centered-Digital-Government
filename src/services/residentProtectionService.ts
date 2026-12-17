@@ -1,4 +1,6 @@
 
+import { randomUUID } from "node:crypto";
+
 /**
  * BEAST SYSTEM 3.0
  * People-Centered Digital Government
@@ -6,18 +8,14 @@
  * File: src/services/residentProtectionService.ts
  *
  * Purpose:
- * Provides resident complaint management, administrative
- * reconsideration, appeal tracking, privacy safeguards,
- * and government accountability workflows.
+ * Resident complaints, administrative reconsideration,
+ * appeals, privacy safeguards, and accountability workflows.
  *
  * Production note:
- * This implementation uses an injectable repository.
- * Persistent database storage, identity verification,
- * and authorization middleware must be connected
- * before production deployment.
+ * A persistent repository, verified identity provider,
+ * and authorization middleware must be connected before
+ * production deployment.
  */
-
-import { randomUUID } from "node:crypto";
 
 /* -----------------------------------------
    TYPES AND INTERFACES
@@ -157,7 +155,7 @@ export interface ProtectionRepository {
 }
 
 /* -----------------------------------------
-   VALIDATION
+   VALIDATION CONSTANTS
 ----------------------------------------- */
 
 const VALID_CATEGORIES: ComplaintCategory[] = [
@@ -202,7 +200,6 @@ const RESIDENT_PERMISSION =
 ----------------------------------------- */
 
 export class ResidentProtectionService {
-
   constructor(
     private readonly repository: ProtectionRepository
   ) {}
@@ -214,19 +211,12 @@ export class ResidentProtectionService {
     submission: ComplaintSubmission,
     actor: ProtectionActor
   ): Promise<ResidentComplaint> {
-
     this.validateActor(actor);
 
-    if (
-      !actor.permissions.includes(RESIDENT_PERMISSION)
-    ) {
-      throw new Error(
-        "Actor is not authorized to submit resident complaints."
-      );
-    }
+    this.requirePermission(actor, RESIDENT_PERMISSION);
 
     if (
-      !submission.resident?.residentId ||
+      !submission?.resident?.residentId?.trim() ||
       !submission.subject?.trim() ||
       !submission.description?.trim()
     ) {
@@ -236,40 +226,30 @@ export class ResidentProtectionService {
     }
 
     if (!VALID_CATEGORIES.includes(submission.category)) {
+      throw new Error("Invalid complaint category.");
+    }
+
+    if (actor.actorId !== submission.resident.residentId) {
       throw new Error(
-        "Invalid complaint category."
+        "Resident identity authorization is required."
       );
     }
 
     const now = new Date().toISOString();
-
-    const complaintId =
-      `BEAST-CMP-${randomUUID()}`;
+    const complaintId = `BEAST-CMP-${randomUUID()}`;
 
     const complaint: ResidentComplaint = {
-
       complaintId,
-
       residentId: submission.resident.residentId,
-
       category: submission.category,
-
       subject: submission.subject.trim(),
-
       description: submission.description.trim(),
-
-      agency: submission.agency,
-
-      relatedCaseId: submission.relatedCaseId,
-
-      requestedResolution: submission.requestedResolution,
-
+      agency: submission.agency?.trim(),
+      relatedCaseId: submission.relatedCaseId?.trim(),
+      requestedResolution: submission.requestedResolution?.trim(),
       status: "submitted",
-
       createdAt: now,
-
       updatedAt: now,
-
       history: [
         {
           eventId: randomUUID(),
@@ -299,15 +279,18 @@ export class ResidentProtectionService {
   /**
    * Retrieves a complaint.
    *
-   * Residents may only retrieve their own records.
-   * Authorized personnel must possess management permission.
+   * Residents may retrieve their own records.
+   * Authorized staff require management permission.
    */
   public async getComplaint(
     complaintId: string,
     actor: ProtectionActor
   ): Promise<ResidentComplaint> {
-
     this.validateActor(actor);
+
+    if (!complaintId?.trim()) {
+      throw new Error("Complaint ID is required.");
+    }
 
     const complaint =
       await this.repository.getComplaint(complaintId);
@@ -345,8 +328,11 @@ export class ResidentProtectionService {
     residentId: string,
     actor: ProtectionActor
   ): Promise<ResidentComplaint[]> {
-
     this.validateActor(actor);
+
+    if (!residentId?.trim()) {
+      throw new Error("Resident ID is required.");
+    }
 
     const isOwner = actor.actorId === residentId;
 
@@ -383,7 +369,6 @@ export class ResidentProtectionService {
     actor: ProtectionActor,
     publicMessage?: string
   ): Promise<ResidentComplaint> {
-
     this.validateActor(actor);
     this.requirePermission(actor, STAFF_PERMISSION);
 
@@ -408,29 +393,20 @@ export class ResidentProtectionService {
     }
 
     const previousStatus = complaint.status;
-
     const now = new Date().toISOString();
 
     complaint.status = newStatus;
     complaint.updatedAt = now;
 
     complaint.history.push({
-
       eventId: randomUUID(),
-
       complaintId,
-
       action: "Complaint status updated",
-
       previousStatus,
-
       newStatus,
-
       actorId: actor.actorId,
-
       timestamp: now,
-
-      publicMessage
+      publicMessage: publicMessage?.trim()
     });
 
     await this.repository.saveComplaint(complaint);
@@ -454,7 +430,6 @@ export class ResidentProtectionService {
     officerId: string,
     actor: ProtectionActor
   ): Promise<ResidentComplaint> {
-
     this.validateActor(actor);
     this.requirePermission(actor, STAFF_PERMISSION);
 
@@ -471,8 +446,8 @@ export class ResidentProtectionService {
       throw new Error("Complaint not found.");
     }
 
-    complaint.assignedDepartment = department;
-    complaint.assignedOfficerId = officerId;
+    complaint.assignedDepartment = department.trim();
+    complaint.assignedOfficerId = officerId.trim();
     complaint.updatedAt = new Date().toISOString();
 
     await this.repository.saveComplaint(complaint);
@@ -494,20 +469,12 @@ export class ResidentProtectionService {
     submission: AppealSubmission,
     actor: ProtectionActor
   ): Promise<ResidentAppeal> {
-
     this.validateActor(actor);
+    this.requirePermission(actor, RESIDENT_PERMISSION);
 
     if (
-      !actor.permissions.includes(RESIDENT_PERMISSION)
-    ) {
-      throw new Error(
-        "Actor is not authorized to submit an appeal."
-      );
-    }
-
-    if (
-      !submission.residentId ||
-      !submission.originalDecisionId ||
+      !submission?.residentId?.trim() ||
+      !submission.originalDecisionId?.trim() ||
       !submission.grounds?.trim() ||
       !submission.requestedRelief?.trim()
     ) {
@@ -523,7 +490,6 @@ export class ResidentProtectionService {
     }
 
     if (submission.complaintId) {
-
       const complaint =
         await this.repository.getComplaint(
           submission.complaintId
@@ -542,26 +508,14 @@ export class ResidentProtectionService {
     const now = new Date().toISOString();
 
     const appeal: ResidentAppeal = {
-
-      appealId:
-        `BEAST-APL-${randomUUID()}`,
-
+      appealId: `BEAST-APL-${randomUUID()}`,
       residentId: submission.residentId,
-
       complaintId: submission.complaintId,
-
-      originalDecisionId:
-        submission.originalDecisionId,
-
+      originalDecisionId: submission.originalDecisionId,
       grounds: submission.grounds.trim(),
-
-      requestedRelief:
-        submission.requestedRelief.trim(),
-
+      requestedRelief: submission.requestedRelief.trim(),
       status: "submitted",
-
       createdAt: now,
-
       updatedAt: now
     };
 
@@ -584,8 +538,11 @@ export class ResidentProtectionService {
     appealId: string,
     actor: ProtectionActor
   ): Promise<ResidentAppeal> {
-
     this.validateActor(actor);
+
+    if (!appealId?.trim()) {
+      throw new Error("Appeal ID is required.");
+    }
 
     const appeal =
       await this.repository.getAppeal(appealId);
@@ -601,9 +558,7 @@ export class ResidentProtectionService {
       actor.permissions.includes(REVIEW_PERMISSION);
 
     if (!isOwner && !isAuthorizedReviewer) {
-      throw new Error(
-        "Unauthorized access to appeal."
-      );
+      throw new Error("Unauthorized access to appeal.");
     }
 
     await this.recordAudit(
@@ -625,7 +580,6 @@ export class ResidentProtectionService {
     reviewerDecision: string | undefined,
     actor: ProtectionActor
   ): Promise<ResidentAppeal> {
-
     this.validateActor(actor);
     this.requirePermission(actor, REVIEW_PERMISSION);
 
@@ -659,7 +613,7 @@ export class ResidentProtectionService {
     }
 
     appeal.status = status;
-    appeal.reviewerDecision = reviewerDecision;
+    appeal.reviewerDecision = reviewerDecision?.trim();
     appeal.assignedReviewerId = actor.actorId;
     appeal.updatedAt = new Date().toISOString();
 
@@ -675,14 +629,22 @@ export class ResidentProtectionService {
     return appeal;
   }
 
+  /* -----------------------------------------
+     PRIVATE SECURITY METHODS
+  ----------------------------------------- */
+
   /**
-   * Validates actor status.
+   * Validates actor status and identity context.
    */
   private validateActor(
     actor: ProtectionActor
   ): void {
-
-    if (!actor?.actorId || !actor.active) {
+    if (
+      !actor ||
+      !actor.actorId?.trim() ||
+      !actor.active ||
+      !Array.isArray(actor.permissions)
+    ) {
       throw new Error(
         "A verified active actor is required."
       );
@@ -696,7 +658,6 @@ export class ResidentProtectionService {
     actor: ProtectionActor,
     permission: string
   ): void {
-
     if (!actor.permissions.includes(permission)) {
       throw new Error(
         `Missing required permission: ${permission}`
@@ -707,8 +668,8 @@ export class ResidentProtectionService {
   /**
    * Creates a privacy-conscious audit event.
    *
-   * Personal complaint descriptions and resident
-   * sensitive information are excluded.
+   * Complaint descriptions and sensitive resident
+   * information are deliberately excluded.
    */
   private async recordAudit(
     actorId: string,
@@ -716,19 +677,12 @@ export class ResidentProtectionService {
     resourceId: string,
     action: string
   ): Promise<void> {
-
     await this.repository.saveAuditEvent({
-
       eventId: randomUUID(),
-
       actorId,
-
       resourceType,
-
       resourceId,
-
       action,
-
       timestamp: new Date().toISOString()
     });
   }
