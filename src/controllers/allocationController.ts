@@ -6,27 +6,26 @@ import type {
 } from "express";
 
 import {
-  ResourceAllocationService
-} from "../services/resourceAllocationService";
+  AllocationService
+} from "../services/allocationService";
 
 interface AuthenticatedRequest extends Request {
   user?: {
     actorId: string;
     permissions: string[];
-    residentId?: string;
     agencyId?: string;
   };
 }
 
 export class AllocationController {
   constructor(
-    private readonly service: ResourceAllocationService
+    private readonly service: AllocationService
   ) {}
 
   /**
-   * Submit a household resource request.
+   * Create a resource allocation request.
    */
-  createRequest = async (
+  createAllocation = async (
     req: AuthenticatedRequest,
     res: Response,
     next: NextFunction
@@ -35,42 +34,46 @@ export class AllocationController {
       const actor = this.getActor(req);
 
       const {
-        householdId,
+        residentId,
+        programId,
         resourceType,
-        quantity,
-        urgency,
-        description
+        requestedAmount,
+        householdReference,
+        justification
       } = req.body ?? {};
 
       if (
-        typeof householdId !== "string" ||
-        typeof resourceType !== "string" ||
-        typeof quantity !== "number" ||
-        typeof urgency !== "string" ||
-        typeof description !== "string"
+        !this.nonEmpty(residentId) ||
+        !this.nonEmpty(programId) ||
+        !this.nonEmpty(resourceType) ||
+        typeof requestedAmount !== "number" ||
+        !Number.isFinite(requestedAmount) ||
+        requestedAmount <= 0 ||
+        !this.nonEmpty(householdReference) ||
+        !this.nonEmpty(justification)
       ) {
         res.status(400).json({
           success: false,
-          error: "Required resource request information is missing."
+          error: "Valid resource allocation information is required."
         });
         return;
       }
 
-      const allocationRequest =
-        await this.service.createRequest(
-          actor,
-          {
-            householdId,
-            resourceType,
-            quantity,
-            urgency,
-            description
-          }
-        );
+      const allocation = await this.service.createAllocation(
+        actor,
+        {
+          residentId,
+          programId,
+          resourceType,
+          requestedAmount,
+          householdReference,
+          justification
+        }
+      );
 
       res.status(201).json({
         success: true,
-        data: allocationRequest
+        data: allocation
       });
     } catch (error) {
       next(error);
@@ -78,34 +81,33 @@ export class AllocationController {
   };
 
   /**
-   * Evaluate a pending resource request.
+   * Retrieve an allocation record.
    */
-  evaluateRequest = async (
+  getAllocation = async (
     req: AuthenticatedRequest,
     res: Response,
     next: NextFunction
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const requestId = req.params.requestId;
+      const allocationId = req.params.allocationId;
 
-      if (!requestId) {
+      if (!this.nonEmpty(allocationId)) {
         res.status(400).json({
           success: false,
-          error: "Resource request ID is required."
+          error: "Allocation ID is required."
         });
         return;
       }
 
-      const evaluation =
-        await this.service.evaluateRequest(
-          actor,
-          requestId
-        );
+      const allocation = await this.service.getAllocation(
+        actor,
+        allocationId
+      );
 
       res.status(200).json({
         success: true,
-        data: evaluation
+        data: allocation
       });
     } catch (error) {
       next(error);
@@ -113,36 +115,40 @@ export class AllocationController {
   };
 
   /**
-   * Approve a resource allocation.
+   * Review and approve or reject an allocation.
    */
-  approveAllocation = async (
+  reviewAllocation = async (
     req: AuthenticatedRequest,
     res: Response,
     next: NextFunction
   ): Promise<void> => {
     try {
       const actor = this.getActor(req);
-      const requestId = req.params.requestId;
-      const { explanation } = req.body ?? {};
+      const allocationId = req.params.allocationId;
+
+      const {
+        decision,
+        explanation
+      } = req.body ?? {};
 
       if (
-        !requestId ||
-        typeof explanation !== "string" ||
-        !explanation.trim()
+        !this.nonEmpty(allocationId) ||
+        !["approved", "rejected"].includes(decision) ||
+        !this.nonEmpty(explanation)
       ) {
         res.status(400).json({
           success: false,
-          error: "Request ID and approval explanation are required."
+          error: "A valid allocation decision and explanation are required."
         });
         return;
       }
 
-      const allocation =
-        await this.service.approveAllocation(
-          actor,
-          requestId,
-          explanation
-        );
+      const allocation = await this.service.reviewAllocation(
+        actor,
+        allocationId,
+        decision,
+        explanation
+      );
 
       res.status(200).json({
         success: true,
@@ -156,7 +162,7 @@ export class AllocationController {
   /**
    * Record fulfillment of an approved allocation.
    */
-  markFulfilled = async (
+  fulfillAllocation = async (
     req: AuthenticatedRequest,
     res: Response,
     next: NextFunction
@@ -166,31 +172,35 @@ export class AllocationController {
       const allocationId = req.params.allocationId;
 
       const {
+        fulfilledAmount,
         fulfillmentReference,
         explanation
       } = req.body ?? {};
 
       if (
-        !allocationId ||
-        typeof fulfillmentReference !== "string" ||
-        typeof explanation !== "string"
+        !this.nonEmpty(allocationId) ||
+        typeof fulfilledAmount !== "number" ||
+        !Number.isFinite(fulfilledAmount) ||
+        fulfilledAmount <= 0 ||
+        !this.nonEmpty(fulfillmentReference) ||
+        !this.nonEmpty(explanation)
       ) {
         res.status(400).json({
           success: false,
-          error: "Allocation ID and fulfillment details are required."
+          error: "Valid allocation fulfillment information is required."
         });
         return;
       }
 
-      const allocation =
-        await this.service.markFulfilled(
-          actor,
-          allocationId,
-          {
-            fulfillmentReference,
-            explanation
-          }
-        );
+      const allocation = await this.service.fulfillAllocation(
+        actor,
+        allocationId,
+        {
+          fulfilledAmount,
+          fulfillmentReference,
+          explanation
+        }
+      );
 
       res.status(200).json({
         success: true,
@@ -201,15 +211,63 @@ export class AllocationController {
     }
   };
 
+  /**
+   * Cancel an allocation request.
+   */
+  cancelAllocation = async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    try {
+      const actor = this.getActor(req);
+      const allocationId = req.params.allocationId;
+      const { explanation } = req.body ?? {};
+
+      if (
+        !this.nonEmpty(allocationId) ||
+        !this.nonEmpty(explanation)
+      ) {
+        res.status(400).json({
+          success: false,
+          error: "Allocation ID and cancellation explanation are required."
+        });
+        return;
+      }
+
+      const allocation = await this.service.cancelAllocation(
+        actor,
+        allocationId,
+        explanation
+      );
+
+      res.status(200).json({
+        success: true,
+        data: allocation
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  private nonEmpty(value: unknown): value is string {
+    return (
+      typeof value === "string" &&
+      value.trim().length > 0
+    );
+  }
+
   private getActor(req: AuthenticatedRequest): {
     actorId: string;
     permissions: string[];
   } {
     if (
-      !req.user?.actorId ||
-      !Array.isArray(req.user.permissions)
+      !this.nonEmpty(req.user?.actorId) ||
+      !Array.isArray(req.user?.permissions)
     ) {
-      throw new Error("Authenticated user context is required.");
+      throw new Error(
+        "Authenticated user context is required."
+      );
     }
 
     return {
