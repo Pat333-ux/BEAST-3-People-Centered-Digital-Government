@@ -3,6 +3,8 @@ import type { Request, Response, NextFunction } from "express";
 
 import { governanceService } from "../services/governanceService.js";
 
+type ObjectBody = Record<string, unknown>;
+
 function getString(value: unknown, fieldName: string): string {
   if (typeof value !== "string" || !value.trim()) {
     throw new Error(`${fieldName} must be a non-empty string.`);
@@ -11,7 +13,18 @@ function getString(value: unknown, fieldName: string): string {
   return value.trim();
 }
 
-function getObjectBody(body: unknown): Record<string, unknown> {
+function getOptionalString(
+  value: unknown,
+  fieldName: string,
+): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return getString(value, fieldName);
+}
+
+function getObjectBody(body: unknown): ObjectBody {
   if (
     typeof body !== "object" ||
     body === null ||
@@ -20,15 +33,50 @@ function getObjectBody(body: unknown): Record<string, unknown> {
     throw new Error("Request body must be a valid object.");
   }
 
-  return body as Record<string, unknown>;
+  return body as ObjectBody;
+}
+
+function getOptionalObject(
+  value: unknown,
+  fieldName: string,
+): ObjectBody | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (
+    typeof value !== "object" ||
+    Array.isArray(value)
+  ) {
+    throw new Error(`${fieldName} must be a valid object.`);
+  }
+
+  return value as ObjectBody;
 }
 
 function parsePagination(query: Request["query"]): {
   limit: number;
   offset: number;
 } {
-  const limit = Number(query.limit ?? 100);
-  const offset = Number(query.offset ?? 0);
+  const rawLimit = query.limit ?? "100";
+  const rawOffset = query.offset ?? "0";
+
+  if (
+    typeof rawLimit !== "string" &&
+    typeof rawLimit !== "number"
+  ) {
+    throw new Error("Limit must be a valid number.");
+  }
+
+  if (
+    typeof rawOffset !== "string" &&
+    typeof rawOffset !== "number"
+  ) {
+    throw new Error("Offset must be a valid number.");
+  }
+
+  const limit = Number(rawLimit);
+  const offset = Number(rawOffset);
 
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new Error("Limit must be an integer between 1 and 100.");
@@ -50,7 +98,11 @@ function handleControllerError(
     return;
   }
 
-  next(new Error("An unexpected governance operation error occurred."));
+  next(
+    new Error(
+      "An unexpected governance operation error occurred.",
+    ),
+  );
 }
 
 export const governanceController = {
@@ -68,18 +120,20 @@ export const governanceController = {
       const decision = governanceService.createDecision({
         title: getString(body.title, "Title"),
         description: getString(body.description, "Description"),
-        submittedBy: getString(body.submittedBy, "Submitting actor"),
+        submittedBy: getString(
+          body.submittedBy,
+          "Submitting actor",
+        ),
         category: getString(body.category, "Category"),
-        supportingInformation:
-          typeof body.supportingInformation === "object" &&
-          body.supportingInformation !== null &&
-          !Array.isArray(body.supportingInformation)
-            ? body.supportingInformation as Record<string, unknown>
-            : undefined,
+        supportingInformation: getOptionalObject(
+          body.supportingInformation,
+          "Supporting information",
+        ),
       });
 
       res.status(201).json({
         success: true,
+        message: "Governance proposal submitted successfully.",
         data: decision,
       });
     } catch (error) {
@@ -88,7 +142,7 @@ export const governanceController = {
   },
 
   /**
-   * Retrieves a governance decision.
+   * Retrieves an individual governance decision.
    */
   getDecision(
     req: Request,
@@ -121,7 +175,7 @@ export const governanceController = {
   },
 
   /**
-   * Lists governance decisions.
+   * Lists governance decisions with pagination and optional filters.
    */
   listDecisions(
     req: Request,
@@ -131,15 +185,15 @@ export const governanceController = {
     try {
       const pagination = parsePagination(req.query);
 
-      const status =
-        typeof req.query.status === "string"
-          ? req.query.status
-          : undefined;
+      const status = getOptionalString(
+        req.query.status,
+        "Decision status",
+      );
 
-      const submittedBy =
-        typeof req.query.submittedBy === "string"
-          ? req.query.submittedBy
-          : undefined;
+      const submittedBy = getOptionalString(
+        req.query.submittedBy,
+        "Submitting actor",
+      );
 
       const decisions = governanceService.listDecisions({
         ...pagination,
@@ -158,7 +212,7 @@ export const governanceController = {
   },
 
   /**
-   * Updates a decision's workflow status.
+   * Updates a governance decision's workflow status.
    */
   updateDecisionStatus(
     req: Request,
@@ -172,7 +226,10 @@ export const governanceController = {
       );
 
       const body = getObjectBody(req.body);
-      const status = getString(body.status, "Decision status");
+      const status = getString(
+        body.status,
+        "Decision status",
+      );
 
       const updated = governanceService.updateDecisionStatus(
         decisionId,
@@ -181,6 +238,7 @@ export const governanceController = {
 
       res.status(200).json({
         success: true,
+        message: "Governance decision status updated.",
         data: updated,
       });
     } catch (error) {
@@ -200,9 +258,18 @@ export const governanceController = {
       const body = getObjectBody(req.body);
 
       const review = governanceService.createReview({
-        decisionId: getString(body.decisionId, "Decision ID"),
-        reviewerId: getString(body.reviewerId, "Reviewer ID"),
-        findings: getString(body.findings, "Review findings"),
+        decisionId: getString(
+          body.decisionId,
+          "Decision ID",
+        ),
+        reviewerId: getString(
+          body.reviewerId,
+          "Reviewer ID",
+        ),
+        findings: getString(
+          body.findings,
+          "Review findings",
+        ),
         recommendation: getString(
           body.recommendation,
           "Review recommendation",
@@ -211,6 +278,7 @@ export const governanceController = {
 
       res.status(201).json({
         success: true,
+        message: "Governance review recorded.",
         data: review,
       });
     } catch (error) {
@@ -219,7 +287,7 @@ export const governanceController = {
   },
 
   /**
-   * Retrieves reviews associated with a decision.
+   * Retrieves reviews associated with a governance decision.
    */
   getReviews(
     req: Request,
@@ -232,7 +300,9 @@ export const governanceController = {
         "Decision ID",
       );
 
-      if (!governanceService.getDecision(decisionId)) {
+      const decision = governanceService.getDecision(decisionId);
+
+      if (!decision) {
         res.status(404).json({
           success: false,
           error: "Governance decision not found.",
@@ -240,9 +310,12 @@ export const governanceController = {
         return;
       }
 
+      const reviews =
+        governanceService.getReviewsForDecision(decisionId);
+
       res.status(200).json({
         success: true,
-        data: governanceService.getReviewsForDecision(decisionId),
+        data: reviews,
       });
     } catch (error) {
       handleControllerError(error, next);
@@ -261,9 +334,18 @@ export const governanceController = {
       const body = getObjectBody(req.body);
 
       const appeal = governanceService.createAppeal({
-        decisionId: getString(body.decisionId, "Decision ID"),
-        appellantId: getString(body.appellantId, "Appellant ID"),
-        grounds: getString(body.grounds, "Appeal grounds"),
+        decisionId: getString(
+          body.decisionId,
+          "Decision ID",
+        ),
+        appellantId: getString(
+          body.appellantId,
+          "Appellant ID",
+        ),
+        grounds: getString(
+          body.grounds,
+          "Appeal grounds",
+        ),
         requestedOutcome: getString(
           body.requestedOutcome,
           "Requested outcome",
@@ -272,6 +354,7 @@ export const governanceController = {
 
       res.status(201).json({
         success: true,
+        message: "Governance appeal submitted.",
         data: appeal,
       });
     } catch (error) {
@@ -280,7 +363,7 @@ export const governanceController = {
   },
 
   /**
-   * Retrieves appeals associated with a decision.
+   * Retrieves appeals associated with a governance decision.
    */
   getAppeals(
     req: Request,
@@ -293,7 +376,9 @@ export const governanceController = {
         "Decision ID",
       );
 
-      if (!governanceService.getDecision(decisionId)) {
+      const decision = governanceService.getDecision(decisionId);
+
+      if (!decision) {
         res.status(404).json({
           success: false,
           error: "Governance decision not found.",
@@ -301,9 +386,12 @@ export const governanceController = {
         return;
       }
 
+      const appeals =
+        governanceService.getAppealsForDecision(decisionId);
+
       res.status(200).json({
         success: true,
-        data: governanceService.getAppealsForDecision(decisionId),
+        data: appeals,
       });
     } catch (error) {
       handleControllerError(error, next);
@@ -321,12 +409,14 @@ export const governanceController = {
     try {
       const body = getObjectBody(req.body);
 
-      const disclosure = governanceService.recordConflictDisclosure(
-        body as never,
-      );
+      const disclosure =
+        governanceService.recordConflictDisclosure(
+          body as never,
+        );
 
       res.status(201).json({
         success: true,
+        message: "Conflict-of-interest disclosure recorded.",
         data: disclosure,
       });
     } catch (error) {
@@ -335,7 +425,7 @@ export const governanceController = {
   },
 
   /**
-   * Retrieves conflict disclosures for an actor.
+   * Retrieves conflict disclosures for a specific actor.
    */
   getConflictDisclosures(
     req: Request,
@@ -343,11 +433,17 @@ export const governanceController = {
     next: NextFunction,
   ): void {
     try {
-      const actorId = getString(req.params.actorId, "Actor ID");
+      const actorId = getString(
+        req.params.actorId,
+        "Actor ID",
+      );
+
+      const disclosures =
+        governanceService.getConflictDisclosures(actorId);
 
       res.status(200).json({
         success: true,
-        data: governanceService.getConflictDisclosures(actorId),
+        data: disclosures,
       });
     } catch (error) {
       handleControllerError(error, next);
@@ -355,7 +451,7 @@ export const governanceController = {
   },
 
   /**
-   * Returns governance workflow counts.
+   * Returns governance workflow statistics.
    */
   getStatistics(
     _req: Request,
@@ -363,9 +459,12 @@ export const governanceController = {
     next: NextFunction,
   ): void {
     try {
+      const statistics =
+        governanceService.getGovernanceStatistics();
+
       res.status(200).json({
         success: true,
-        data: governanceService.getGovernanceStatistics(),
+        data: statistics,
       });
     } catch (error) {
       handleControllerError(error, next);
