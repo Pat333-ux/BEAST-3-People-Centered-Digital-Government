@@ -4,13 +4,15 @@
  *
  * API rate-limiting middleware.
  *
- * Establishes request limits to reduce automated abuse
- * and protect platform availability.
+ * Protects platform availability by limiting repeated
+ * requests from individual clients.
  *
- * Important:
- * This in-memory implementation is suitable for initial
- * development only. Production deployments with multiple
- * application instances should use a shared rate-limit store.
+ * IMPORTANT:
+ * This implementation uses in-memory storage and is intended
+ * for development or single-instance deployments.
+ *
+ * Production deployments with multiple application instances
+ * must use a shared, atomic rate-limit store such as Redis.
  */
 
 import type {
@@ -53,6 +55,11 @@ const DEFAULT_OPTIONS: RateLimitOptions = {
 };
 
 /**
+ * Maximum number of entries retained in memory.
+ */
+const MAX_STORE_ENTRIES = 100_000;
+
+/**
  * Removes expired entries to prevent unbounded memory growth.
  */
 function removeExpiredEntries(now: number): void {
@@ -64,13 +71,32 @@ function removeExpiredEntries(now: number): void {
 }
 
 /**
- * Identifies a client for rate-limiting purposes.
+ * Identifies a client using the direct socket address.
  *
- * By default, uses the direct socket address rather than trusting
- * arbitrary forwarded headers.
+ * Forwarded headers are intentionally not trusted here.
+ * Configure Express proxy trust only when the deployment
+ * environment has a known, trusted reverse proxy.
  */
 function getClientIdentifier(req: Request): string {
   return req.socket.remoteAddress || "unknown-client";
+}
+
+/**
+ * Validates rate-limit configuration.
+ */
+function validateOptions(
+  settings: RateLimitOptions
+): void {
+  if (
+    !Number.isSafeInteger(settings.windowMs) ||
+    settings.windowMs < 1000 ||
+    !Number.isSafeInteger(settings.maxRequests) ||
+    settings.maxRequests < 1 ||
+    typeof settings.message !== "string" ||
+    settings.message.trim().length === 0
+  ) {
+    throw new Error("Invalid rate-limiter configuration.");
+  }
 }
 
 /**
@@ -84,14 +110,7 @@ export function createRateLimiter(
     ...options
   };
 
-  if (
-    !Number.isInteger(settings.windowMs) ||
-    settings.windowMs < 1000 ||
-    !Number.isInteger(settings.maxRequests) ||
-    settings.maxRequests < 1
-  ) {
-    throw new Error("Invalid rate-limiter configuration.");
-  }
+  validateOptions(settings);
 
   return (
     req: Request,
@@ -113,6 +132,19 @@ export function createRateLimiter(
     let entry: RateLimitEntry;
 
     if (!existingEntry || existingEntry.resetAt <= now) {
+      if (requestStore.size >= MAX_STORE_ENTRIES) {
+        res.status(503).json({
+          success: false,
+          error: {
+            code: "RATE_LIMIT_CAPACITY_EXCEEDED",
+            message: "Request protection is temporarily unavailable."
+          },
+          timestamp: new Date().toISOString()
+        });
+
+        return;
+      }
+
       entry = {
         count: 1,
         resetAt: now + settings.windowMs
@@ -150,7 +182,10 @@ export function createRateLimiter(
     );
 
     if (entry.count > settings.maxRequests) {
-      res.setHeader("Retry-After", resetSeconds.toString());
+      res.setHeader(
+        "Retry-After",
+        resetSeconds.toString()
+      );
 
       res.status(429).json({
         success: false,
@@ -174,7 +209,7 @@ export function createRateLimiter(
 export const apiRateLimiter = createRateLimiter();
 
 /**
- * More restrictive rate limiter for authentication endpoints.
+ * Restrictive rate limiter for authentication endpoints.
  */
 export const authenticationRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -184,7 +219,7 @@ export const authenticationRateLimiter = createRateLimiter({
 });
 
 /**
- * More restrictive rate limiter for resource-intensive operations.
+ * Restrictive rate limiter for resource-intensive operations.
  */
 export const resourceOperationRateLimiter = createRateLimiter({
   windowMs: 60 * 1000,
