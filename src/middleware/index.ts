@@ -4,8 +4,25 @@
  *
  * Central middleware exports.
  *
- * Provides a unified import location for application middleware.
+ * Provides a unified import location for application middleware,
+ * authentication, authorization, request protection, and logging.
  */
+
+// Authentication and authorization
+export {
+  authenticate,
+  configureAuthentication,
+  createAuthenticate,
+  authorize,
+  authorizeAgencyAccess,
+  authorizeResidentAccess
+} from "./authorization.js";
+
+export type {
+  BeastRole,
+  AuthenticatedActor,
+  AuthenticationProvider
+} from "./authorization.js";
 
 // Error handling
 export {
