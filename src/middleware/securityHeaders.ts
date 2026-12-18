@@ -14,27 +14,34 @@ import type {
   NextFunction
 } from "express";
 
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
+
 /**
  * Applies additional security headers to HTTP responses.
  *
- * Content Security Policy should be configured according
- * to the actual frontend and deployment architecture.
+ * Content Security Policy and cross-origin policies should
+ * be configured according to the actual frontend architecture.
+ *
+ * Helmet should remain enabled as the primary security-header layer.
  */
 export function securityHeaders(
   _req: Request,
   res: Response,
   next: NextFunction
 ): void {
-  // Prevent browsers from interpreting files as a different MIME type.
+  // Prevent MIME-type sniffing.
   res.setHeader("X-Content-Type-Options", "nosniff");
 
-  // Reduce the amount of referrer information shared with other sites.
-  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+  // Limit referrer information shared with other origins.
+  res.setHeader(
+    "Referrer-Policy",
+    "strict-origin-when-cross-origin"
+  );
 
-  // Prevent the application from being embedded in external frames.
+  // Prevent external sites from embedding BEAST pages.
   res.setHeader("X-Frame-Options", "DENY");
 
-  // Restrict browser access to sensitive device capabilities.
+  // Restrict access to browser device capabilities.
   res.setHeader(
     "Permissions-Policy",
     [
@@ -46,18 +53,28 @@ export function securityHeaders(
     ].join(", ")
   );
 
-  // Disable legacy browser cross-domain policy mechanisms.
-  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+  // Disable legacy cross-domain policy mechanisms.
+  res.setHeader(
+    "X-Permitted-Cross-Domain-Policies",
+    "none"
+  );
 
-  // Prevent browsers from caching potentially sensitive API responses.
-  res.setHeader("Cache-Control", "no-store");
+  // Prevent sensitive API responses from being cached.
+  res.setHeader(
+    "Cache-Control",
+    "no-store, no-cache, must-revalidate, private"
+  );
 
-  // Prevent legacy browser cross-site scripting filters from changing content.
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+
+  // Disable obsolete browser XSS filtering.
+  // Modern protection should use output encoding and CSP.
   res.setHeader("X-XSS-Protection", "0");
 
-  // Require secure transport in production.
-  // Enable only when HTTPS is correctly configured.
-  if (process.env.NODE_ENV === "production") {
+  // Enforce HTTPS in production deployments.
+  // Only enable when HTTPS is correctly configured.
+  if (IS_PRODUCTION) {
     res.setHeader(
       "Strict-Transport-Security",
       "max-age=31536000; includeSubDomains"
