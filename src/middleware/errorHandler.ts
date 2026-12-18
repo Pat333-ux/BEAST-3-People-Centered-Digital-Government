@@ -11,8 +11,7 @@
 import type {
   ErrorRequestHandler,
   Request,
-  Response,
-  NextFunction
+  Response
 } from "express";
 
 import { randomUUID } from "node:crypto";
@@ -52,7 +51,7 @@ export class ApplicationError extends Error {
 }
 
 /**
- * Public API error response.
+ * Standard public API error response.
  */
 interface ErrorResponse {
   success: false;
@@ -65,7 +64,7 @@ interface ErrorResponse {
 }
 
 /**
- * Retrieves or creates a correlation identifier.
+ * Retrieves a valid incoming correlation ID or creates one.
  */
 function getCorrelationId(req: Request): string {
   const existingId = req.headers["x-correlation-id"];
@@ -98,37 +97,47 @@ function getPublicErrorMessage(error: unknown): string {
  * Determines the appropriate HTTP response status.
  */
 function getStatusCode(error: unknown): number {
-  if (error instanceof ApplicationError) {
-    if (
-      error.statusCode >= 400 &&
-      error.statusCode <= 599
-    ) {
-      return error.statusCode;
-    }
+  if (
+    error instanceof ApplicationError &&
+    Number.isInteger(error.statusCode) &&
+    error.statusCode >= 400 &&
+    error.statusCode <= 599
+  ) {
+    return error.statusCode;
   }
 
   return 500;
 }
 
 /**
+ * Determines the public error code.
+ */
+function getErrorCode(error: unknown): string {
+  if (
+    error instanceof ApplicationError &&
+    /^[A-Z0-9_]{1,100}$/.test(error.errorCode)
+  ) {
+    return error.errorCode;
+  }
+
+  return "INTERNAL_SERVER_ERROR";
+}
+
+/**
  * Central Express error-handling middleware.
  *
- * Register this middleware after application routes.
+ * Register after all application routes and the 404 handler.
  */
 export const errorHandler: ErrorRequestHandler = (
   error: unknown,
   req: Request,
   res: Response,
-  _next: NextFunction
+  _next
 ): void => {
   const correlationId = getCorrelationId(req);
   const statusCode = getStatusCode(error);
+  const errorCode = getErrorCode(error);
   const timestamp = new Date().toISOString();
-
-  const errorCode =
-    error instanceof ApplicationError
-      ? error.errorCode
-      : "INTERNAL_SERVER_ERROR";
 
   logger.error(
     {
@@ -137,10 +146,21 @@ export const errorHandler: ErrorRequestHandler = (
       errorCode,
       method: req.method,
       path: req.path,
-      error
+      error:
+        error instanceof Error
+          ? {
+              name: error.name,
+              message: error.message,
+              stack: error.stack
+            }
+          : String(error)
     },
     "API request failed"
   );
+
+  if (res.headersSent) {
+    return;
+  }
 
   const response: ErrorResponse = {
     success: false,
@@ -151,10 +171,6 @@ export const errorHandler: ErrorRequestHandler = (
     correlationId,
     timestamp
   };
-
-  if (res.headersSent) {
-    return;
-  }
 
   res.status(statusCode).json(response);
 };
