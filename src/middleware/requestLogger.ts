@@ -17,13 +17,28 @@ import type {
 import { randomUUID } from "node:crypto";
 import pino from "pino";
 
+/**
+ * Dedicated structured request logger.
+ */
 const logger = pino({
   name: "BEAST-3-Request-Logger",
-  level: process.env.LOG_LEVEL || "info"
+  level: process.env.LOG_LEVEL || "info",
+  redact: {
+    paths: [
+      "authorization",
+      "cookie",
+      "password",
+      "token",
+      "secret",
+      "req.headers.authorization",
+      "req.headers.cookie"
+    ],
+    censor: "[REDACTED]"
+  }
 });
 
 /**
- * Request information used for operational traceability.
+ * Operational request information.
  */
 interface RequestLogContext {
   correlationId: string;
@@ -51,11 +66,29 @@ function getCorrelationId(req: Request): string {
 }
 
 /**
- * Express request logging middleware.
+ * Safely retrieves the user-agent header.
+ */
+function getUserAgent(req: Request): string | undefined {
+  const userAgent = req.headers["user-agent"];
+
+  if (typeof userAgent !== "string") {
+    return undefined;
+  }
+
+  return userAgent.slice(0, 300);
+}
+
+/**
+ * Express HTTP request logging middleware.
  *
  * Logs request completion and response status.
- * Does not log request bodies, authorization headers,
- * cookies, or resident personal information.
+ *
+ * Intentionally excludes:
+ * - Request bodies
+ * - Authorization headers
+ * - Cookies
+ * - Query-string values
+ * - Resident personal information
  */
 export function requestLogger(
   req: Request,
@@ -69,10 +102,7 @@ export function requestLogger(
     correlationId,
     method: req.method,
     path: req.path,
-    userAgent:
-      typeof req.headers["user-agent"] === "string"
-        ? req.headers["user-agent"]
-        : undefined
+    userAgent: getUserAgent(req)
   };
 
   res.setHeader("X-Correlation-ID", correlationId);
@@ -82,7 +112,7 @@ export function requestLogger(
     "Incoming API request"
   );
 
-  res.on("finish", () => {
+  res.once("finish", () => {
     const endTime = process.hrtime.bigint();
 
     const durationMs =
@@ -116,6 +146,27 @@ export function requestLogger(
       completionContext,
       "API request completed"
     );
+  });
+
+  res.once("close", () => {
+    if (!res.writableEnded) {
+      const durationMs =
+        Number(
+          (
+            Number(process.hrtime.bigint() - startTime) /
+            1_000_000
+          ).toFixed(2)
+        );
+
+      logger.warn(
+        {
+          ...context,
+          statusCode: res.statusCode,
+          durationMs
+        },
+        "API connection closed before response completed"
+      );
+    }
   });
 
   next();
